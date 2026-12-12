@@ -56,7 +56,8 @@ Worker outage stops downloads as well as publishing.
     src/auth.rs         tokens (stored as SHA-256 only) and namespace membership, in D1
     src/keys.rs         where everything lives in the bucket
     migrations/         the D1 schema
-    tools/trust/        godspeed-trust: the maintainer's OFFLINE tool for root and namespaces
+    tools/trust/        godspeed-trust: the maintainer's OFFLINE tool for root and namespaces, and the
+                        publish and refresh of a registry of your own (below)
     scripts/admin.mjs   publishers, token approvals and upload-trust (run by the admin and deploy workflows)
     scripts/smoke.sh    the protocol end to end against a running registry
     scripts/local-test.sh   all of it from nothing, locally
@@ -66,6 +67,36 @@ Worker outage stops downloads as well as publishing.
 It depends on `godspeed-package` by path (`../godspeed-cli/crates/godspeed-package`), so check the two
 repositories out side by side, with `godspeed-cli` at the release CI uses (`CLI_REF` in
 `.github/workflows/ci.yml`).
+
+## A registry of your own, with no Worker
+
+A Godspeed machine reads a registry as plain files over HTTPS, checking every one against signatures, so any
+storage that serves a folder can hold one: a web server, Azure Blob Storage, S3, a NAS. What the server must
+do, and how a machine is pointed at it, is GodspeedOS's `docs/self-hosted-registry.md`. `godspeed-trust`
+makes and keeps the folder, `trust/`, `index/` and `packages/`, doing for it what the Worker does for the
+official registry:
+
+    godspeed-trust keygen keys/root.key            # and keys/namespaces.key, keys/online.key
+    godspeed-trust root --dir reg/trust --expires <a year or more> --role root=1:<root> \
+        --role namespaces=1:<namespaces> --role snapshot=1:<online> --role timestamp=1:<online>
+    godspeed-trust sign reg/trust/root/1.toml --key keys/root.key
+    godspeed-trust namespaces --dir reg/trust add <publisher> <their public key>
+    godspeed-trust sign reg/trust/namespaces.toml --key keys/namespaces.key
+    godspeed-trust publish --registry reg --key keys/online.key <name>-<version>.gsp ...
+    godspeed-trust refresh --registry reg --key keys/online.key     # at least daily
+
+- `publish` takes the package files `godspeed package --local` writes, checks each release as the Worker does
+  at finalisation (every file against the manifest, the publisher's signature against a key the signed
+  namespaces list as active), writes its files write-once and its index last, then refreshes. It checks every
+  release, and that no published file would change, before writing anything.
+- `refresh` rebuilds the snapshot from the index files on disk and re-signs it and the timestamp when they
+  changed or near expiry, with the Worker's lifetimes (a timestamp lasts one day), then reads the folder back
+  as a client does. Run it from any scheduler, then upload the folder with whatever the storage uses.
+- The online key sits wherever `refresh` runs; the root and namespaces keys stay offline. Machines pin the
+  SHA-256 of `reg/trust/root/1.toml`.
+
+Never point `publish` or `refresh` at the official registry's bucket: its snapshot and timestamp are its
+catalog's alone.
 
 ## Local development
 

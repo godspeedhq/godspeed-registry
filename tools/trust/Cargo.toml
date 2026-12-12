@@ -11,7 +11,9 @@ name = "godspeed-trust"
 path = "src/main.rs"
 
 [dependencies]
-godspeed-package = { path = "../../../godspeed-cli/crates/godspeed-package", features = ["std"] }
+godspeed-package = { path = "../../../godspeed-cli/crates/godspeed-package", features = ["toml"] }
+# A package's contract, read to check it against its manifest (as the Worker does).
+toml = "0.8"
 clap = { version = "4.5", features = ["derive"] }
 getrandom = "0.2"
 # Reads a pasted key without echoing it.
