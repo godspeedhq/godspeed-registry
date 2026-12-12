@@ -374,6 +374,7 @@ dependencies = [
  "getrandom",
  "godspeed-package",
  "rpassword",
+ "toml",
 ]
 
 [[package]]

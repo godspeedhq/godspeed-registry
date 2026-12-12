@@ -198,7 +198,8 @@ runs `scripts/smoke.sh`: the protocol end to end, including every refusal, a rea
   commit must use the same tools every time.
 - **Offline keys never touch the registry**, a CI runner, or this repository. `tools/trust` runs on the
   maintainer's machine; only its signed output is uploaded. Never upload `snapshot` or `timestamp` by hand:
-  they are the catalog's alone.
+  they are the catalog's alone. (`godspeed-trust publish` and `refresh` sign them for a registry of someone's
+  OWN, a folder served with no Worker; never run them against the official bucket.)
 - `namespaces` and `root` expire; publishing and fetching stop when they do, by design. Re-sign them before
   that, and never extend an expiry to make a failure go away.
 
