@@ -2,7 +2,7 @@
 //!
 //! A Godspeed machine reads a registry as plain files - `trust/`, `index/` and `packages/` - and checks every
 //! one against signatures, so what stores them is the operator's choice (GodspeedOS
-//! `docs/self-hosted-registry.md`, backlog/113). The official registry's Worker writes the indexes and signs
+//! `docs/self-hosted-registry.md`, backlog/fixed/113). The official registry's Worker writes the indexes and signs
 //! the snapshot and the timestamp; these two commands do the same for a folder on disk, so a registry can be
 //! kept with no Worker at all and uploaded with whatever the storage uses.
 //!
