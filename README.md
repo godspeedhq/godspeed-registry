@@ -7,9 +7,8 @@ Cloudflare Worker in front of R2. The design - and the reasons for each part of 
 `docs/publishing-design.md` in [godspeed-cli](https://github.com/godspeedhq/godspeed-cli); the trust formats
 are its `docs/trust-metadata.md`.
 
-**Status: deployed and in use since 2026-10-16**, at `https://godspeed-registry.bankole-422.workers.dev`:
-publishing, publisher signatures and the trust anchor. Not built yet: the custom domain for reads, and
-trusted publishing from CI (phase 2 of the design).
+**Status: deployed and in use since 2026-10-16**, at `https://registry.godspeedhq.org`:
+publishing, publisher signatures and the trust anchor. Not built yet: trusted publishing from CI (phase 2 of the design).
 
 **Documentation: <https://godspeedhq.github.io/godspeed-registry/>**, generated from this repository by
 `tools/docs/build.py`. After a change is on main, `bash tools/docs/publish.sh` rebuilds and publishes it.
@@ -122,7 +121,7 @@ Nothing reaches Cloudflare.
 
 Deploys run in GitHub Actions (`.github/workflows/deploy.yml`), so no maintainer needs Node or wrangler on
 their own machine: only Rust, for `godspeed-trust`. Steps 1 to 7 were done for the official registry
-before its first publish on 2026-10-16; step 8 is not done yet. Once, in order:
+before its first publish on 2026-10-16, and step 8 on 2026-12-31. Once, in order:
 
 1. **Offline keys**, on a machine you trust and ideally keep offline:
    `cargo run -p godspeed-trust -- keygen root-1.key` (and root-2, root-3, the namespaces keys, and one online
@@ -142,10 +141,11 @@ before its first publish on 2026-10-16; step 8 is not done yet. Once, in order:
 6. In this repository's settings, an environment `production` with secrets `CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID` and `ONLINE_SIGNING_KEY` (the `secret` line of the online key file - the only key
    that ever leaves your machine, because the registry must hold it), and variables `REGISTRY_DEPLOY =
-   enabled` and `REGISTRY_URL` (the Worker's URL).
+   enabled` and `REGISTRY_URL` (the address machines use).
 7. Merge to `main`, or run the workflow by hand: it applies migrations, deploys, sets the online key, uploads
    `trust/` and has the registry re-sign its snapshot.
-8. Point the public bucket's custom domain at it for reads. The r2.dev URL is for development only.
+8. Give the Worker a custom domain in the dashboard (Workers & Pages, the Worker, Domains). The official one is
+   `registry.godspeedhq.org`, since 2026-12-31. `wrangler.toml` keeps its `workers.dev` address off.
 
 From then on, everything is a pull request or a button in the Actions tab:
 
