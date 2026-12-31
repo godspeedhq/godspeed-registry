@@ -2,6 +2,12 @@ name = "godspeed-registry"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-10-01"
 
+# The registry answers at its custom domain, registry.godspeedhq.org, which is set in the dashboard and which a
+# deployment leaves alone. With no route listed here, wrangler's default would switch the workers.dev address
+# back on at every deployment.
+workers_dev = false
+preview_urls = false
+
 [build]
 # Exact version: `^` is an escape character to cmd.exe, and a pinned build tool is reproducible anyway.
 command = "cargo install -q worker-build@0.8.7 && worker-build --release"
