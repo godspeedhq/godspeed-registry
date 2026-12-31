@@ -13,16 +13,21 @@
 //! Each edit bumps the document's version and deletes its now-stale signatures; sign again, with as many
 //! keys as the role's threshold, possibly on different machines - `sign` keeps every signature that is still
 //! valid and adds its own.
+//!
+//! For a registry of one's OWN - a folder any HTTPS server serves, with no Worker - `publish` and `refresh`
+//! (`registry.rs`) write the indexes and sign the snapshot and timestamp, which for the official registry
+//! only its Worker does.
 
 #![forbid(unsafe_code)]
 
 use clap::{Parser, Subcommand};
 use godspeed_package::trust::{
-    self, ended, verify_by, verify_next_root, write_namespaces, write_root, KeyStatus, NamespaceKey, Namespaces, Role,
-    Root,
+    self, ended, verify_by, write_namespaces, write_root, KeyStatus, NamespaceKey, Namespaces, Role, Root,
 };
 use godspeed_package::{is_timestamp, PackageName, PublicKey};
 use std::path::{Path, PathBuf};
+
+mod registry;
 
 #[derive(Parser)]
 #[command(
@@ -84,6 +89,38 @@ enum Command {
         #[arg(long)]
         key_stdin: bool,
     },
+    /// A registry of your own: check each package file (<name>-<version>.gsp) as the official registry does,
+    /// add it to the folder REGISTRY (holding trust/, index/, packages/), then refresh. Never the official
+    /// registry's bucket.
+    Publish {
+        #[arg(long, default_value = ".")]
+        registry: PathBuf,
+        packages: Vec<PathBuf>,
+        /// A snapshot or timestamp key file (enough for each role's threshold)
+        #[arg(long = "key")]
+        keys: Vec<PathBuf>,
+        /// Also use a key pasted at a hidden prompt (or piped)
+        #[arg(long)]
+        key_stdin: bool,
+        /// Act as if it were this time (YYYY-MM-DDTHH:MM:SSZ) instead of now.
+        #[arg(long)]
+        now: Option<String>,
+    },
+    /// A registry of your own: rebuild the snapshot from REGISTRY's index files and re-sign the snapshot and
+    /// the timestamp when they changed or near expiry. Run it at least daily: a timestamp lasts one day.
+    Refresh {
+        #[arg(long, default_value = ".")]
+        registry: PathBuf,
+        /// A snapshot or timestamp key file (enough for each role's threshold)
+        #[arg(long = "key")]
+        keys: Vec<PathBuf>,
+        /// Also use a key pasted at a hidden prompt (or piped)
+        #[arg(long)]
+        key_stdin: bool,
+        /// Act as if it were this time (YYYY-MM-DDTHH:MM:SSZ) instead of now.
+        #[arg(long)]
+        now: Option<String>,
+    },
     /// Check every root in the chain and the namespaces document, as a client would.
     Verify {
         #[arg(long, default_value = "trust")]
@@ -111,12 +148,35 @@ enum NamespaceAction {
 
 type Result<T> = std::result::Result<T, String>;
 
-fn now() -> String {
-    let secs = std::time::SystemTime::now()
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or_default();
-    rfc3339(secs)
+        .unwrap_or_default()
+}
+
+fn now() -> String {
+    rfc3339(now_secs())
+}
+
+/// Seconds since the Unix epoch from `YYYY-MM-DDTHH:MM:SSZ` (the inverse of [`rfc3339`], Howard Hinnant's
+/// days-from-civil); `None` for a time before 1970 or a field out of range.
+fn secs_of(t: &str) -> Option<u64> {
+    if !is_timestamp(t) {
+        return None;
+    }
+    let n = |a: usize, b: usize| t[a..b].parse::<u64>().ok();
+    let (y, m, d, hh, mm, ss) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 || y < 1970 {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y / 400, y % 400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` from seconds since the Unix epoch (Howard Hinnant's civil-from-days).
@@ -468,30 +528,12 @@ fn verify(dir: &Path, now: Option<&str>) -> Result<()> {
         Some(n) => timestamp(n, "--now")?,
         None => self::now(),
     };
-    let latest = root_versions(dir);
-    if latest == 0 {
-        return Err(format!("no root in {}/root/", dir.display()));
-    }
-    let mut texts = Vec::new();
-    for v in 1..=latest {
-        let p = dir.join("root").join(format!("{v}.toml"));
-        texts.push((
-            read(&p)?,
-            read(&sig_path(&p)).map_err(|_| format!("root {v} is not signed"))?,
-        ));
-    }
-    let (t1, s1) = &texts[0];
-    let mut root = Root::parse(t1).map_err(|e| format!("root 1: {e}"))?;
-    verify_by(&root, Role::Root, t1.as_bytes(), s1).map_err(|e| format!("root 1: {e}"))?;
+    let (latest, root_text) = registry::root_chain(dir)?;
     println!("root 1: signed by its root keys");
-    for (i, (t, s)) in texts.iter().enumerate().skip(1) {
-        root = verify_next_root(&root, t, s).map_err(|e| format!("root {}: {e}", i + 1))?;
-        println!(
-            "root {}: signed by the root keys of version {} and of its own",
-            i + 1,
-            i
-        );
+    for v in 2..=latest {
+        println!("root {v}: signed by the root keys of version {} and of its own", v - 1);
     }
+    let root = Root::parse(&root_text).expect("verified");
     root.header
         .check_fresh(&now)
         .map_err(|e| format!("root {latest}: {e}"))?;
@@ -544,6 +586,19 @@ fn main() {
             keys,
             key_stdin,
         } => sign(document, keys, *key_stdin),
+        Command::Publish {
+            registry,
+            packages,
+            keys,
+            key_stdin,
+            now,
+        } => registry::publish_command(registry, packages, keys, *key_stdin, now.as_deref()),
+        Command::Refresh {
+            registry,
+            keys,
+            key_stdin,
+            now,
+        } => registry::refresh_command(registry, keys, *key_stdin, now.as_deref()),
         Command::Verify { dir, now } => verify(dir, now.as_deref()),
     };
     if let Err(e) = result {
